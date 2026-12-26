@@ -3,7 +3,7 @@ import { config, brandConfig } from './config.js';
 import { log } from './pii.js';
 import { TmsClient } from './tms/client.js';
 import { writeBack, flushPending } from './tms/writer.js';
-import { understand } from './agent/nlu.js';
+import { understand, isUnsure } from './agent/nlu.js';
 import { classify } from './agent/llm.js';
 import { decide, afterWrites, newState, openingMessages, resumeMessage, outcomeOf } from './agent/policy.js';
 import { say, opening, makesPromise, LANGS } from './agent/replies.js';
@@ -137,12 +137,13 @@ export class Orchestrator {
     if (conv.status === 'opted_out') return this.#quiet(conv, 'message_after_opt_out');
     if (conv.human && !msg.optOut) { db.event(conv, 'customer_message', { to: 'human' }); return []; }
 
-    if (msg.empty) {
+    if (isUnsure(msg, state.stage)) {
       const second = await classify(text, { asked: state.asked || conv.reason_code, known: [ndr.customer?.name], today: today(now) });
       if (second) {
         db.run('UPDATE conversations SET llm_calls=llm_calls+1, llm_cost_inr=llm_cost_inr+? WHERE id=?', second.cost, id);
         if (second.fields) {
-          msg = { ...msg, ...second.fields };
+          // Keep what the rules saw; the second reader only adds to it.
+          for (const [k, v] of Object.entries(second.fields)) if (v !== null && (v || !msg[k])) msg[k] = v;
           if (msg.dayOffset !== null && msg.dayOffset !== undefined) msg.date = addDays(today(now), msg.dayOffset);
         }
       }

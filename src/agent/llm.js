@@ -23,7 +23,7 @@ export async function classify(text, { asked, known = [], today }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.llm.apiKey}` },
       body: JSON.stringify({
-        model: config.llm.model, temperature: 0, max_tokens: 600, response_format: { type: 'json_object' },
+        model: config.llm.model, temperature: 0, max_tokens: 2000, ...(config.llm.reasoning ? { reasoning_effort: config.llm.reasoning } : {}), response_format: { type: 'json_object' },
         messages: [{ role: 'system', content: SYSTEM },
           { role: 'user', content: JSON.stringify({ today, we_asked: asked, customer_message: masked }) }],
       }),

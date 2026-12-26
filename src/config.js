@@ -14,6 +14,7 @@ export const config = {
     baseUrl: (env.LLM_BASE_URL || '').replace(/\/$/, ''),
     apiKey: env.LLM_API_KEY || '',
     model: env.LLM_MODEL || '',
+    reasoning: env.LLM_REASONING || '', // e.g. low, for models that think before they answer
     inrIn: num('LLM_INR_PER_M_INPUT', 15),
     inrOut: num('LLM_INR_PER_M_OUTPUT', 60),
   },

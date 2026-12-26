@@ -21,7 +21,7 @@ One Node process, one SQLite file, one dependency (Express).
 
 1. `orchestrator.receive` takes a lock on the shipment, so two quick messages cannot both book.
 2. `agent/nlu.js` reads the text with rules: STOP, date, slot, address, pay online, return, abuse, money request.
-3. If the rules find nothing and the text is not address-like, `agent/llm.js` masks it and asks for a classification.
+3. If the rules find nothing, or only a weak word like "nahi" in a longer sentence, and the text is not address-like, `agent/llm.js` masks it and asks for a classification.
 4. `agent/policy.js` merges the result into a draft and asks for what is missing, or asks the customer to confirm.
 5. After a "yes", `tms/writer.js` saves the intent, sends it, and records the result.
 6. The reply comes from fixed texts in `agent/replies.js`. "Done" is said only after the TMS accepted the write.

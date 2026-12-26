@@ -149,5 +149,6 @@ export const HOLDOUT = [
   [AD, ['ghar no 45 gali no 3 shanti nagar, shiv mandir ke paas, 110016', 'haan'], ['address:110016:ghar no 45 gali no 3 shanti nagar:shiv mandir']],
   [AD, ['Flat 9, Palm Residency, near Big Bazaar, 400021', 'yes', 'Sorry flat 10, Palm Residency, near Big Bazaar, 400021', 'yes'], ['address:400021:flat 9 palm residency:big bazaar', 'address:400021:flat 10 palm residency:big bazaar']],
   [AD, ['House 5, Lake Road, near Sunday Market, 560038', 'yes'], ['address:560038:house 5 lake road:sunday market']],
+  [CR, ['ab iski zaroorat nahi rahi', 'haan'], ['rto']], [CR, ['இது எனக்கு இனி தேவையில்லை', 'ஆம்'], ['rto']], [CR, ['अब ज़रूरत नहीं है', 'हाँ'], ['rto']], [NR, ['leave me alone, no texts'], ['opt-out']],
   [FD, ['asdf qwer', 'zzzz', 'blah'], []],
 ];

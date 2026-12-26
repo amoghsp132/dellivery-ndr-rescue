@@ -37,7 +37,16 @@ test('LLM reads what the rules cannot, sees no PII, and still needs a customer y
   assert.equal(t.writes.length, 1);
   assert.ok(db.getConversation(conv.id).llm_cost_inr > 0);
 
+  // A weak word ("nahi") inside a longer sentence also gets a second look, and still needs a yes.
+  const weak = orch.start(id, [...t.ships.values()].find((x) => x.ndr.reason_code === 'CUSTOMER_REFUSED').ndr, 'eval');
+  answer = { intents: ['return_parcel'], day_offset: null, slot: null, confidence: 0.9 };
+  assert.match((await orch.receive(weak.conv.id, 'main ab yeh lene wala nahi hoon'))[0], /wapas/);
+  assert.equal(prompts.length, 2);
+  await orch.receive(weak.conv.id, 'haan yeh bilkul sahi hai');
+  assert.equal(prompts.length, 2, 'a yes to our question is not second-guessed');
+  assert.equal(t.writes.at(-1).action, 'rto');
+
   const other = orch.start(id, [...t.ships.values()].find((x) => x.ndr.reason_code === 'ADDRESS_ISSUE').ndr, 'eval');
   await orch.receive(other.conv.id, 'Flat 302, Shanti Apartments, 560038');
-  assert.equal(prompts.length, 1, 'address text must never be sent');
+  assert.equal(prompts.length, 2, 'address text must never be sent');
 });
