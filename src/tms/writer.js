@@ -50,18 +50,18 @@ async function send(db, tms, conv, action, payload) {
     // "Already done" right after a lost response means our first try landed. Check before trusting it.
     if ((err.status === 409 || (attempts > 1 && err.status >= 400 && err.status < 500)) && (await alreadyApplied(tms, conv, action, payload))) return finish('ok');
     if (err.uncertain || err.status === 429 || err.status === 401) return finish('pending', err.message); // retried by the worker
-    return finish('rejected', err.message);
+    return { ...finish('rejected', err.message), optedOut: err.code === 'OPTED_OUT' };
   }
 }
 
 async function alreadyApplied(tms, conv, action, payload) {
   try {
-    const text = JSON.stringify(await tms.getShipment(conv.awb));
-    if (action === 'reattempt') return text.includes(payload.date) && text.includes(payload.slot);
-    if (action === 'address') return text.includes(payload.pincode) && text.includes(JSON.stringify(payload.line1).slice(1, -1));
-    if (action === 'prepaid') return /prepaid/i.test(text);
-    if (action === 'rto') return /rto/i.test(text);
-    return /opt/i.test(text);
+    const s = await tms.getShipment(conv.awb);
+    if (action === 'reattempt') return s.next_attempt?.date === payload.date && s.next_attempt?.slot === payload.slot;
+    if (action === 'address') return s.address?.pincode === payload.pincode && s.address?.line1 === payload.line1;
+    if (action === 'prepaid') return /^PREPAID/.test(s.payment_mode || '');
+    if (action === 'rto') return /^RTO/.test(s.status || '');
+    return s.opted_out === true;
   } catch { return false; }
 }
 

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Customer login: RescueOS</title><link rel="icon" href="logo.svg"><script src="theme.js"></script><link rel="stylesheet" href="app.css"></head>
+<body>
+<header class="nav"><a class="brand" href="./"><img src="logo.svg" alt=""><span><b>Rescue<em class="hot">OS</em></b><small>NDR Rescue for Dellivery</small></span></a><span class="grow"></span><button class="round" type="button" data-theme-toggle></button></header>
+<main class="stage"><div class="login wide glass">
+<form id="form"><h1 class="display">Customer login</h1><p class="soft">Use the AWB number from your delivery message.</p>
+<label class="field">AWB number<input name="awb" required maxlength="40" autocomplete="off" autocapitalize="characters" placeholder="DLV..."></label>
+<label class="field">Last 4 digits of your phone<input name="last4" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" title="4 digits"></label>
+<label class="field">Chat language<select name="language"><option value="">As on my order</option><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option></select></label>
+<button class="btn fill">Open my chat</button><p class="error" id="err" role="alert"></p></form>
+<section id="demo" hidden><h2>Demo customers</h2><p class="soft small">Sample parcels with made-up people. Pick one to fill in the form.</p><div class="picks" id="picks"></div></section>
+</div></main>
+<script src="customer.js"></script></body></html>

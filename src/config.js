@@ -17,6 +17,7 @@ export const config = {
     inrIn: num('LLM_INR_PER_M_INPUT', 15),
     inrOut: num('LLM_INR_PER_M_OUTPUT', 60),
   },
+  demoLogins: env.DEMO_LOGINS !== 'false',
   opsUser: env.OPS_USER || 'ops',
   opsPassword: env.OPS_PASSWORD || 'rescue-demo',
   sessionSecret: env.SESSION_SECRET || '',

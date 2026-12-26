@@ -3,3 +3,4 @@ node_modules/
 *.db
 *.db-*
 eval/last-run.json
+eval/smoke-result.txt

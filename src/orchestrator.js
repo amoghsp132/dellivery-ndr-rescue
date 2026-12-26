@@ -5,7 +5,7 @@ import { TmsClient } from './tms/client.js';
 import { writeBack, flushPending } from './tms/writer.js';
 import { understand } from './agent/nlu.js';
 import { classify } from './agent/llm.js';
-import { decide, afterWrites, newState, openingMessages, outcomeOf } from './agent/policy.js';
+import { decide, afterWrites, newState, openingMessages, resumeMessage, outcomeOf } from './agent/policy.js';
 import { say, opening, makesPromise, LANGS } from './agent/replies.js';
 import { addDays, today, whyNotBookable } from './agent/dates.js';
 
@@ -54,24 +54,45 @@ export class Orchestrator {
   async startFromTms(tenant, awb, source) {
     const ndr = await this.clients.get(tenant).getNdr(awb);
     if (!ndr) throw new HttpError(404, 'No NDR found for this AWB');
-    return this.start(tenant, ndr, source);
+    // An open NDR has no booking yet, so the extra read is only needed for a closed one.
+    const shipment = ndr.status === 'closed' ? await this.clients.get(tenant).getShipment(awb) : null;
+    return this.start(tenant, ndr, source, { shipment });
   }
 
-  start(tenant, ndr, source) {
+  /**
+   * Find or open the one chat for an NDR. Reads the shipment first: after STOP the TMS keeps the NDR in the
+   * open feed, so the feed alone cannot tell us that a customer must not be messaged.
+   */
+  ensure(tenant, ndr, source, options = {}) {
+    return this.lock(`${tenant}|${ndr.awb}`, async () => {
+      const old = this.db.get("SELECT * FROM conversations WHERE tenant=? AND ndr_id=? AND source<>'eval' ORDER BY created_at DESC", tenant, ndr.ndr_id);
+      if (old) return { conv: old, messages: [], existing: true };
+      const shipment = await this.clients.get(tenant).getShipment(ndr.awb);
+      return this.start(tenant, ndr, source, { ...options, shipment });
+    });
+  }
+
+  start(tenant, ndr, source, { shipment = null, language = null } = {}) {
     this.db.saveShipment(tenant, ndr);
     const brand = brandConfig(ndr.brand);
-    const pref = ndr.customer?.preferred_language || ndr.language;
+    const pref = language || ndr.customer?.preferred_language || ndr.language;
     const lang = LANGS.includes(pref) && brand.languages.includes(pref) ? pref : 'en';
-    const optedOut = this.#isOptedOut(tenant, source, ndr);
+    const optedOut = shipment?.opted_out === true || this.#isOptedOut(tenant, source, ndr);
+    const state = newState();
+    if (/^RTO/.test(shipment?.status || '')) state.done.rto = true;
+    else if (shipment?.next_attempt?.date) state.done.reattempt = { date: shipment.next_attempt.date, slot: shipment.next_attempt.slot };
+    if (/^PREPAID/.test(shipment?.payment_mode || '')) state.done.prepaid = true;
+    const settled = Boolean(state.done.rto || state.done.reattempt);
     const conv = {
       id: randomUUID(), tenant, awb: ndr.awb, ndr_id: ndr.ndr_id || `awb-${ndr.awb}`, brand: ndr.brand, reason_code: ndr.reason_code, source,
-      chat_token: randomBytes(18).toString('base64url'), status: optedOut ? 'opted_out' : 'active', language: lang,
-      state: JSON.stringify(newState()), created_at: Date.now(),
+      chat_token: randomBytes(18).toString('base64url'), status: optedOut ? 'opted_out' : settled ? 'resolved' : 'active', outcome: settled ? outcomeOf(state.done) : null, language: lang,
+      state: JSON.stringify(state), created_at: Date.now(), resolved_at: settled ? Date.now() : null,
     };
     this.db.run(`INSERT INTO conversations(${Object.keys(conv).join(',')}) VALUES (${Object.keys(conv).map(() => '?').join(',')})`, ...Object.values(conv));
     this.db.event(conv, 'ndr_received', { reason: ndr.reason_code, attempt: ndr.attempt_no });
     if (optedOut) { this.db.event(conv, 'not_contacted_opted_out'); return { conv, messages: [] }; }
-    const messages = openingMessages(lang, ndr, this.#info(ndr, brand));
+    const info = this.#info(ndr, brand);
+    const messages = settled ? [resumeMessage(lang, state.done, info)] : openingMessages(lang, ndr, info);
     this.db.patch(conv.id, { templates_sent: 1 });
     this.db.event(conv, 'conversation_started', { language: lang, source });
     this.#send(conv.id, messages);
@@ -151,6 +172,11 @@ export class Orchestrator {
         results.push({ ...a, ...r });
         if (r.status === 'rejected') break; // do not book a re-attempt to an address the TMS refused
       }
+      if (results.some((r) => r.optedOut)) { // the TMS knows about a STOP that we did not
+        this.#optOut(conv, ndr);
+        db.patch(id, { status: 'opted_out', resolved_at: conv.resolved_at || Date.now() });
+        return [];
+      }
       const after = afterWrites(state, results, ctx);
       replies = [after.text];
       handoff = after.handoff;
@@ -227,21 +253,23 @@ export class Orchestrator {
       for (const ndr of page) if (ndr?.awb) { this.db.saveShipment(tenant, ndr); count++; }
     }
     log('poll.done', { count });
-    this.outreach();
+    await this.outreach();
     return count;
   }
 
   /** Newest failures first, capped so a demo deployment does not open 2,000 chats at once. */
-  outreach() {
+  async outreach() {
     const { n } = this.db.get("SELECT COUNT(*) n FROM conversations WHERE source='live'");
     const room = config.autoOutreachMax - n;
     if (room <= 0) return;
-    for (const s of this.uncontacted('', [], room)) this.start(this.liveTenant, s, 'live');
+    for (const ndr of this.uncontacted('', [], room)) {
+      await this.ensure(this.liveTenant, ndr, 'live').catch((e) => log('outreach.failed', { why: e.message })); // next poll tries again
+    }
   }
 
-  uncontacted(where, params, limit) {
+  uncontacted(where, params, limit, oldestFirst = false) {
     return this.db.all(`SELECT ndr FROM shipments s WHERE tenant=? AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.tenant=s.tenant AND c.ndr_id=s.ndr_id)
-      ${where} ORDER BY attempted_at DESC LIMIT ?`, this.liveTenant, ...params, limit).map((r) => JSON.parse(r.ndr));
+      ${where} ORDER BY attempted_at ${oldestFirst ? 'ASC' : 'DESC'} LIMIT ?`, this.liveTenant, ...params, limit).map((r) => JSON.parse(r.ndr));
   }
 
   /** The webhook body is only a hint. The event itself is always read back from the TMS. */
@@ -249,7 +277,7 @@ export class Orchestrator {
     const ndr = await this.clients.get(this.liveTenant).getNdr(awb);
     if (!ndr) return;
     this.db.saveShipment(this.liveTenant, ndr);
-    if (!this.db.get('SELECT 1 FROM conversations WHERE tenant=? AND ndr_id=?', this.liveTenant, ndr.ndr_id)) this.start(this.liveTenant, ndr, 'live');
+    await this.ensure(this.liveTenant, ndr, 'live');
   }
 
   // ------------------------------------------------------------ ops desk

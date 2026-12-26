@@ -33,8 +33,8 @@ const is = {
 };
 
 const RTO = any(
-  /^\W*(please )?return( it| please| kar do| karo)?\W*$|\b(never|did ?n[o']?t|did not|have ?n[o']?t|haven'?t|not) (order|ordered|place|placed|buy|bought)|\bnot my (order|parcel)|\bnot ordered|\bno longer (want|need)|\b(do ?n[o']?t|do not|dont) (want|need) (it|this|that|the|any|to (receive|take|accept))|\b(do ?n[o']?t|do not|dont) (want|need)\s*[.!]*$|\bnot interested|\bcancel|\breturn (it|this|the|my|to)|\b(send|take) (it |this )?back|\brefuse|\brto\b|\b(order|manga\w*)\b[^.!?]{0,12}\b(nahi|nahin|nai|nhi) ?(kiya|kia|ki|kari|diya|tha|manga\w*)?|\b(nahi|nahin|nai|nhi) (manga\w*|chahiye|chaiye|chahie|lena|leni|order)|\b(wapas|vapas|vaapas|wapis) (le|kar|bhej|karo)|\breturn kar|\blena nahi|\border pannal\w*|\bvend(a|aa)m\b|\bvenam\b|\bvena\b|\bthirup+i/i,
-  /ऑर्डर (ही )?नहीं|नहीं (मंगा|मँगा|मंगवा|मँगवा|चाहिए|लेना|किया)|रद्द|कैंसल|कैंसिल|वापस (ले|कर|भेज)|लौटा|ஆர்டர் (செய்ய|பண்ண)(வில்லை|ல)|வேண்டாம்|வேணாம்|ரத்து|திருப்பி|கேன்சல்/);
+  /^\W*(please )?return( it| please| kar do| karo)?\W*$|\b(never|did ?n[o']?t|did not|have ?n[o']?t|haven'?t|not) (order|ordered|place|placed|buy|bought)|\bnot my (order|parcel)|\bnot mine\b|\border(ed)?\b[^.!?]{0,15}\bby mistake\b|\bby mistake order|\bgalti se order|\bstop (sending|the|my|this) ?(parcels?|orders?|delivery|products?|items?|it)?\b|\bnot ordered|\bno longer (want|need)|\b(do ?n[o']?t|do not|dont) (want|need) (it|this|that|the|any|to (receive|take|accept))|\b(do ?n[o']?t|do not|dont) (want|need)\s*[.!]*$|\bnot interested|\bcancel|\breturn (it|this|the|my|to)|\b(send|take) (it |this )?back|\brefuse|\brto\b|\b(order|manga\w*)\b[^.!?]{0,12}\b(nahi|nahin|nai|nhi) ?(kiya|kia|ki|kari|diya|tha|manga\w*)?|\b(nahi|nahin|nai|nhi) (manga\w*|chahiye|chaiye|chahie|lena|leni|order)|\b(wapas|vapas|vaapas|wapis) (le|kar|bhej|karo)|\breturn kar|\blena nahi|\border pannal\w*|\bvend(a|aa)m\b|\bvenam\b|\bvena\b|\bthirup+i/i,
+  /ऑर्डर (ही )?नहीं|ऑर्डर (मैंने|मैने|हमने) नहीं|गलती से ऑर्डर|தவறுதலாக ஆர்டர்|नहीं (मंगा|मँगा|मंगवा|मँगवा|चाहिए|लेना|किया)|रद्द|कैंसल|कैंसिल|वापस (ले|कर|भेज)|लौटा|ஆர்டர் (செய்ய|பண்ண)(வில்லை|ல)|வேண்டாம்|வேணாம்|ரத்து|திருப்பி|கேன்சல்/);
 const NOT_RTO = any(/\b(do ?n[o']?t|do not|dont|mat|not to|never) (cancel|return|send it back|wapas)|\b(cancel|return|wapas) (mat|nahi|na) ?(kar\w*)?/i, /(रद्द|वापस|कैंसल|कैंसिल) (मत|ना|न) |(ரத்து|கேன்சல்) (செய்ய|பண்ண) ?(வேண்டாம்|ாதீர்கள்)/);
 
 function wantsOptOut(t) {
@@ -43,7 +43,9 @@ function wantsOptOut(t) {
   if (/\bSTOP\b/.test(t) && !/\b(don'?t|do not|never) stop\b/i.test(t) && t !== t.toUpperCase()) return true;
   if (/\bunsubscribe\b|\bopt[ -]?(me )?out\b|\bdo not (contact|message|text|disturb) me\b|\bdon'?t (ever )?(contact|message|text|msg) me\b|\b(remove|delete) (me|my number)\b/i.test(t)) return true;
   if (/\bstop (sending|messaging|texting|contacting|these|the|your|all)?\s*(me\b|messages?|messaging|msgs?|texts?)/i.test(t)) return true;
-  if (/\bstop (sending|messaging|texting|contacting|bhej\w*|kar\w*)\b/i.test(t)) return true;
+  // "Stop sending parcels" is about the order, not about messages.
+  if (/\bstop (sending|messaging|texting|contacting|calling|whatsapping|bhej\w*|kar\w*)\b/i.test(t) && !/\b(parcels?|orders?|products?|items?|delivery|it)\b/i.test(t)) return true;
+  if (/\bno more (messages?|msgs?|texts?|calls?|whatsapps?)\b/i.test(t)) return true;
   if (/\b(message|msg|messages|sms|whatsapp)\b[^.!?]{0,15}\b(mat|band|bandh|na) ?(bhej\w*|kar\w*)?\b/i.test(t) && !/kyu/i.test(t)) return true;
   if (/\bband kar\w*[^.!?]{0,12}\b(messages?|msgs?|whatsapp)\b|\bbhejna (band|bandh)\b|\bmessage (anuppa|panna)(dh?eenga|the|atheenga)/i.test(t)) return true;
   if (/^(स्टॉप|बंद करो|बंद कीजिए|நிறுத்து|நிறுத்துங்கள்|நிறுத்துங்க|ஸ்டாப்)$/.test(bare)) return true;
@@ -67,7 +69,7 @@ const SLOT_WORDS = {
   evening: /\b(evening|evng|evg|eve|tonight|night|shaa?m|sham|raat|maa?lai(la|yil)?|saa?yangaa?lam|after (work|office))\b|शाम|रात|மாலை|சாயங்கால|இரவு|சாயந்த/i,
 };
 const NEG_AFTER = /^\s*(ko |me |mein |को |में )?(nahi|nahin|nhi|mat|(is |will )?not (possible|ok|okay|good|work\w*|convenient)|(does|will|wo)n'?t work|won'?t|नहीं|मत|வேண்டாம்|முடியாது|vend?aa?m)/i;
-const NEG_BEFORE = /\b(not|no|except|can'?t do|isn'?t|other than)( in| on| the| possible)*\s*(tomorrow )?$/i;
+const NEG_BEFORE = /\b(not|no|except|can'?t do|isn'?t|other than|(?:do ?n[o']?t|dont|do not) (?:want|need|send|deliver|come|bring)(?: it| this| delivery| the parcel)?)( in| on| the| possible)*\s*(tomorrow )?$/i;
 
 /** Matches of `re` that are not negated ("kal nahi, parso" keeps only parso). */
 function positiveHit(t, re) {

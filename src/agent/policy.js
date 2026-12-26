@@ -40,7 +40,9 @@ export async function decide(state, msg, ctx) {
     }
   }
 
-  if (msg.human && !wantsSomething) return { ...reply(t('human')), handoff: 'customer_asked' };
+  // "I want to talk to a person" also reads as "I want it", so only concrete details outrank it.
+  const concrete = msg.date || msg.slot || msg.address || msg.prepaid || msg.rto;
+  if (msg.human && !concrete) return { ...reply(t('human')), handoff: 'customer_asked' };
   if (msg.received) return { ...reply(t('received')), handoff: 'says_received' };
   if (msg.wrongNumber) return { ...reply(t('wrongNumber')), handoff: 'wrong_number' };
   // Abuse with a real request inside ("idiots, come tomorrow evening") is still served.
@@ -209,6 +211,11 @@ export function afterWrites(state, results, ctx) {
 }
 
 export const outcomeOf = (d) => (d.rto ? 'rto' : d.reattempt ? 'reattempt' : d.address ? 'address_update' : d.prepaid ? 'prepaid' : null);
+
+/** First message when the TMS already holds a result, e.g. after our own database was lost. */
+export function resumeMessage(lang, done, info) {
+  return `${say(lang, 'hello', info)} ${done.rto ? say(lang, 'alreadyRto') : say(lang, 'already', when(done.reattempt, lang))}`;
+}
 
 export function openingMessages(lang, ndr, info) {
   return [`${say(lang, 'hello', info)} ${opening(lang, ndr.reason_code)}`, say(lang, 'footer')];

@@ -5,14 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { config, brandConfig, allBrandNames } from './config.js';
 import { openDb } from './db.js';
 import { Orchestrator, HttpError } from './orchestrator.js';
-import { metrics } from './metrics.js';
+import { metrics, breakdown } from './metrics.js';
 import { TmsError } from './tms/client.js';
 import { llmEnabled } from './agent/llm.js';
 import { bookableDates } from './agent/dates.js';
 import { log } from './pii.js';
 
 const secret = config.sessionSecret || randomBytes(32).toString('hex');
-const db = openDb(config.dbPath);
+// The mock forgets everything on restart, so its conversations must not outlive it either.
+const db = openDb(config.tmsApiKey ? config.dbPath : ':memory:');
 
 // With no TMS key, run against the bundled mock so the live link always works.
 let { tmsBaseUrl, tmsApiKey } = config;
@@ -33,7 +34,8 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '64kb' }));
-app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
+app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'SAMEORIGIN',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'" }); next(); });
 const route = (fn) => async (req, res, next) => { try { await fn(req, res); } catch (e) { next(e); } };
 
 app.get('/healthz', (req, res) => res.json({ ok: true, tms: demoMode ? 'mock' : 'sandbox', eval_hooks: config.evalHooks, llm: llmEnabled() }));
@@ -74,21 +76,46 @@ const byToken = (token) => {
 };
 const thread = (id) => db.all('SELECT sender, text, at FROM messages WHERE conversation_id=? ORDER BY id', id);
 
-app.get('/api/chat/:token', route((req, res) => { const c = byToken(req.params.token); res.json({ brand: c.brand, messages: thread(c.id) }); }));
+/** What the customer may see about their own parcel. */
+function chatView(id) {
+  const c = db.getConversation(id);
+  const n = db.getNdr(c.tenant, c.awb);
+  const item = n.items?.[0];
+  return {
+    messages: thread(id),
+    parcel: { awb: c.awb, brand: c.brand, item: item ? `${item.name}${item.qty > 1 ? ` x${item.qty}` : ''}` : '', amount: n.cod_amount, status: c.status, outcome: c.outcome, slot: c.state.done.reattempt || null },
+  };
+}
+app.get('/api/chat/:token', route((req, res) => res.json(chatView(byToken(req.params.token).id))));
 app.post('/api/chat/:token', limit(40, 60_000), route(async (req, res) => {
   const text = String(req.body?.text || '').trim();
   if (!text) throw new HttpError(400, 'Empty message');
   const c = byToken(req.params.token);
   await live.receive(c.id, text);
-  res.json({ messages: thread(c.id) });
+  res.json(chatView(c.id));
 }));
-app.post('/api/demo/start', limit(30, 3_600_000), route((req, res) => {
-  const { reason_code: reason, language } = req.body || {};
-  const [ndr] = live.uncontacted('AND reason_code=?', [String(reason)], 1);
-  if (!ndr) throw new HttpError(503, 'Shipments are still loading from the TMS. Try again in a minute.');
-  // The visitor picks the opening language here; in production it comes from the NDR.
-  const { conv } = live.start(live.liveTenant, { ...ndr, customer: { ...ndr.customer, preferred_language: language || ndr.customer.preferred_language } }, 'demo');
+
+// ---------------------------------------------------------------- customer login
+const NO_MATCH = 'We could not find a parcel with this AWB and phone number. Please check both.';
+app.post('/api/customer/login', limit(15, 600_000), route(async (req, res) => {
+  const awb = String(req.body?.awb || '').trim().toUpperCase();
+  const last4 = String(req.body?.last4 || '').trim();
+  const language = ['en', 'hinglish', 'hi', 'ta'].includes(req.body?.language) ? req.body.language : null;
+  if (!/^[A-Z0-9-]{4,40}$/.test(awb) || !/^\d{4}$/.test(last4)) throw new HttpError(400, 'Enter your AWB number and the last 4 digits of your phone');
+  const tenant = live.liveTenant;
+  const ndr = db.getNdr(tenant, awb) || (await live.clients.get(tenant).getNdr(awb));
+  // Same answer for a wrong AWB and a wrong phone, so nobody can test which AWBs exist.
+  if (!ndr || !String(ndr.customer?.phone || '').endsWith(last4)) throw new HttpError(401, NO_MATCH);
+  const { conv } = await live.ensure(tenant, ndr, 'customer', { language });
+  db.event(conv, 'customer_login');
   res.json({ token: conv.chat_token });
+}));
+/** Sample logins for visitors. The data is synthetic; set DEMO_LOGINS=false for real customers. */
+app.get('/api/customer/demo', route((req, res) => {
+  if (!config.demoLogins) return res.json([]);
+  // Oldest first, because automatic outreach takes the newest and would grab the same parcels.
+  const reasons = ['CUSTOMER_NOT_REACHABLE', 'ADDRESS_ISSUE', 'COD_NOT_READY', 'CUSTOMER_REFUSED', 'FUTURE_DELIVERY_REQUESTED'];
+  return res.json(reasons.flatMap((r) => live.uncontacted('AND reason_code=?', [r], 1, true)).map((n) => ({ awb: n.awb, last4: n.customer.phone.slice(-4), name: n.customer.name, brand: n.brand, reason_code: n.reason_code })));
 }));
 
 // ---------------------------------------------------------------- TMS webhook
@@ -111,6 +138,7 @@ app.post('/api/ops/login', limit(20, 600_000), route((req, res) => {
   res.cookie('ops', `${value}.${sign(value)}`, { httpOnly: true, sameSite: 'strict', secure: req.secure, maxAge: 12 * 3_600_000 });
   res.json({ user: config.opsUser });
 }));
+app.post('/api/ops/logout', (req, res) => { res.clearCookie('ops'); res.json({ ok: true }); });
 const ops = express.Router();
 ops.use((req, res, next) => {
   const raw = decodeURIComponent((req.headers.cookie || '').match(/(?:^|;\s*)ops=([^;]+)/)?.[1] || '');
@@ -121,17 +149,47 @@ ops.use((req, res, next) => {
 });
 ops.get('/me', (req, res) => res.json({ user: req.user, mode: demoMode ? 'mock' : 'sandbox', llm: llmEnabled(), dates: bookableDates(null) }));
 ops.get('/metrics', (req, res) => res.json(metrics(db, live.liveTenant, req.query.source || null)));
-ops.get('/brands', (req, res) => res.json(['default', ...allBrandNames()].map((name) => ({ name, ...brandConfig(name) }))));
+ops.get('/rules', (req, res) => res.json({ reminder_minutes: config.reminderMinutes, handoff_minutes: config.handoffMinutes, llm: llmEnabled(),
+  brands: ['default', ...allBrandNames()].map((name) => ({ name, ...brandConfig(name) })) }));
+const LIST = `SELECT c.id, c.awb, c.brand, c.reason_code, c.status, c.outcome, c.language, c.human, c.source, c.created_at,
+      json_extract(s.ndr,'$.customer.name') AS customer, json_extract(c.state,'$.handoff') AS handoff,
+      (SELECT text FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_text, MAX(COALESCE(c.last_in_at,0), COALESCE(c.last_out_at,0)) AS last_at
+    FROM conversations c JOIN shipments s USING (tenant, awb)`;
+ops.get('/dashboard', (req, res) => res.json({
+  metrics: metrics(db, live.liveTenant),
+  by_reason: breakdown(db, live.liveTenant, 'reason_code'),
+  // Counted from the ledger: accepted re-attempts per NDR beyond the first.
+  double_bookings: db.get("SELECT COALESCE(SUM(n-1),0) n FROM (SELECT COUNT(*) n FROM writes WHERE tenant=? AND action='reattempt' AND status='ok' GROUP BY ndr_id)", live.liveTenant).n,
+  waiting: db.all(`${LIST} WHERE c.tenant=? AND c.source<>'eval' AND c.status='needs_human' ORDER BY last_at DESC LIMIT 8`, live.liveTenant),
+}));
+ops.get('/report', (req, res) => res.json({ metrics: metrics(db, live.liveTenant),
+  groups: Object.fromEntries([['Brand', 'brand'], ['Reason', 'reason_code'], ['Language', 'language'], ['Outcome', 'outcome']].map(([k, col]) => [k, breakdown(db, live.liveTenant, col)])) }));
+ops.get('/queue', (req, res) => {
+  const where = ['s.tenant=?', 'NOT EXISTS (SELECT 1 FROM conversations c WHERE c.tenant=s.tenant AND c.ndr_id=s.ndr_id)']; const p = [live.liveTenant];
+  if (req.query.reason) { where.push('s.reason_code=?'); p.push(String(req.query.reason)); }
+  if (req.query.q) { where.push("(s.awb LIKE ? OR json_extract(s.ndr,'$.customer.name') LIKE ?)"); p.push(`%${req.query.q}%`, `%${req.query.q}%`); }
+  const total = db.get(`SELECT COUNT(*) n FROM shipments s WHERE ${where.join(' AND ')}`, ...p).n;
+  const pages = Math.max(1, Math.ceil(total / 25)); const page = Math.min(pages, Math.max(1, Number(req.query.page) || 1));
+  res.json({ total, page, pages, rows: db.all(`SELECT ndr FROM shipments s WHERE ${where.join(' AND ')} ORDER BY attempted_at DESC LIMIT 25 OFFSET ?`, ...p, (page - 1) * 25).map((r) => JSON.parse(r.ndr)) });
+});
+ops.post('/queue/:awb/start', route(async (req, res) => {
+  const ndr = db.getNdr(live.liveTenant, req.params.awb);
+  if (!ndr) throw new HttpError(404, 'Parcel not found');
+  const { conv } = await live.ensure(live.liveTenant, ndr, 'live');
+  res.json({ id: conv.id });
+}));
+ops.get('/writes', (req, res) => {
+  const sum = db.get('SELECT COUNT(*) total, COALESCE(SUM(attempts>1),0) retried FROM writes WHERE tenant=?', live.liveTenant);
+  const detail = (w) => { const b = JSON.parse(w.payload); return { reattempt: `${b.date} ${b.slot}`, address: `pincode ${b.pincode}`, prepaid: 'cash to online', rto: b.reason, opt_out: 'no more messages' }[w.action]; };
+  res.json({ ...sum, rows: db.all('SELECT * FROM writes WHERE tenant=? ORDER BY created_at DESC LIMIT 100', live.liveTenant).map((w) => ({ awb: w.awb, action: w.action, status: w.status, attempts: w.attempts, error: w.error, created_at: w.created_at, idem_key: w.idem_key, detail: detail(w) })) });
+});
 ops.get('/conversations', (req, res) => {
   const where = ["c.source<>'eval'"]; const p = [];
   for (const [col, name] of [['status', 'status'], ['reason_code', 'reason'], ['language', 'language'], ['brand', 'brand'], ['source', 'source'], ['outcome', 'outcome']]) {
     if (req.query[name]) { where.push(`c.${col}=?`); p.push(String(req.query[name])); }
   }
   if (req.query.q) { where.push("(c.awb LIKE ? OR json_extract(s.ndr,'$.customer.name') LIKE ?)"); p.push(`%${req.query.q}%`, `%${req.query.q}%`); }
-  res.json(db.all(`SELECT c.id, c.awb, c.brand, c.reason_code, c.status, c.outcome, c.language, c.human, c.source, c.created_at,
-      json_extract(s.ndr,'$.customer.name') AS customer, json_extract(c.state,'$.handoff') AS handoff,
-      (SELECT text FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS last_text, MAX(COALESCE(c.last_in_at,0), COALESCE(c.last_out_at,0)) AS last_at
-    FROM conversations c JOIN shipments s USING (tenant, awb) WHERE c.tenant=? AND ${where.join(' AND ')}
+  res.json(db.all(`${LIST} WHERE c.tenant=? AND ${where.join(' AND ')}
     ORDER BY (c.status='needs_human') DESC, last_at DESC LIMIT 200`, live.liveTenant, ...p));
 });
 ops.get('/conversations/:id', route((req, res) => {
@@ -166,6 +224,7 @@ ops.post('/simulate', route((req, res) => {
 }));
 app.use('/api/ops', ops);
 
+app.get('/ops', (req, res) => res.redirect('/admin')); // old address
 app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)), { extensions: ['html'] }));
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars

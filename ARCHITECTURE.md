@@ -4,14 +4,14 @@
 flowchart LR
   TMS[(Dellivery TMS)] -- poll every 5 min --> O[Orchestrator]
   TMS -- webhook, used as a hint --> O
-  O <--> C[Customer web chat]
+  O <--> C[Customer login and chat]
   O --> N[Rules reader<br/>local, sees raw text]
   O -. masked text, only if rules fail .-> L[LLM classifier]
   N --> P[Policy state machine]
   L --> P
   P --> W[Write ledger] -- Idempotency-Key --> TMS
   O <--> D[(SQLite)]
-  D <--> K[Ops console]
+  D <--> K[RescueOS admin]
   K -- takeover, manual outcome --> O
 ```
 
@@ -37,6 +37,20 @@ One Node process, one SQLite file, one dependency (Express).
 | All retries fail | Row stays `pending`, the customer is told it is not confirmed, a worker retries with the same key |
 
 A retry that gets a 4xx is checked by reading the shipment back before it counts as rejected.
+
+## What the sandbox really does
+
+Checked on 26 Dec 2026. The docs do not say this, and it shaped the design.
+
+| Behaviour | What we do |
+|---|---|
+| It accepts a second re-attempt for the same parcel | Our ledger is the only guard against a double booking |
+| It accepts a re-attempt after a return, and the reverse | Same ledger, plus the desk rules |
+| Reusing a key with a new body returns the old answer | The payload is part of the key |
+| After STOP the NDR stays in the open feed, and only the shipment shows `opted_out` | We read the shipment before the first message |
+| Any write after STOP returns 409 `OPTED_OUT` | We treat it as a STOP: no reply, chat closed |
+| A new address or prepaid switch leaves the NDR open | The agent goes on to ask for a slot |
+| Prepaid is `PREPAID_PENDING` until paid | The reply says "switched to online payment", not "paid" |
 
 ## TMS client
 

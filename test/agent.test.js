@@ -108,6 +108,34 @@ test('STOP is final: confirmed once, then silence, also for the desk and the rem
   assert.deepEqual(orch.start(id, c.ship.ndr, 'live').messages, []);
 });
 
+test('after our database is lost, a STOP or a booking in the TMS is still respected', async () => {
+  const a = begin('CUSTOMER_NOT_REACHABLE'); await a.say('STOP');
+  const b = begin('CUSTOMER_NOT_REACHABLE'); await b.say('tomorrow evening'); await b.say('yes');
+  const fresh = new Orchestrator(openDb(':memory:'), { tmsBaseUrl: mock.url, now: () => clock, clientOptions: { ratePerMin: 1e9, baseDelayMs: 2 } });
+  fresh.liveTenant = fresh.tenant('k');
+  const one = await fresh.ensure(id, a.ship.ndr, 'live');
+  assert.deepEqual(one.messages, []); assert.equal(one.conv.status, 'opted_out');
+  const two = await fresh.startFromTms(id, b.ship.awb, 'eval');
+  assert.match(two.messages[0], /already booked for Tuesday, 29 Dec, evening/);
+  await fresh.receive(two.conv.id, 'wednesday morning'); await fresh.receive(two.conv.id, 'yes');
+  assert.equal(b.writes().length, 1);
+});
+
+test('a STOP recorded elsewhere stops us at the next write, without a reply', async () => {
+  const c = begin('CUSTOMER_NOT_REACHABLE');
+  await c.say('tomorrow evening');
+  c.ship.opted_out = true;
+  assert.deepEqual(await c.say('yes'), []);
+  assert.equal(c.row().status, 'opted_out');
+  assert.deepEqual(await c.say('hello?'), []);
+});
+
+test('ten triggers for one NDR open one chat', async () => {
+  const s = [...t.ships.values()].find((x) => x.ndr.reason_code === 'COD_NOT_READY' && !used.has(x.awb)); used.add(s.awb);
+  const all = await Promise.all(Array.from({ length: 10 }, () => orch.ensure(id, s.ndr, 'live')));
+  assert.equal(new Set(all.map((x) => x.conv.id)).size, 1);
+});
+
 test('no reply: exactly one reminder, then the desk', () => {
   const c = begin('CUSTOMER_NOT_REACHABLE');
   assert.equal(orch.noReply(c.conv.id).length, 1);
@@ -125,6 +153,18 @@ test('human takeover silences the agent and blocks promises', async () => {
   await orch.opsOutcome(c.conv.id, 'ops', { action: 'reattempt', date: '2026-12-29', slot: 'morning' });
   await assert.rejects(orch.opsOutcome(c.conv.id, 'ops', { action: 'reattempt', date: '2026-12-30', slot: 'morning' }), /already exists/);
   assert.equal(c.writes().length, 1);
+});
+
+test('requests for a person, and cases only a person can solve, reach the desk', async () => {
+  for (const [text, why] of [['I want to talk to a person', 'customer_asked'], ['I want to talk to a human', 'customer_asked'], ['mujhe kisi se baat karni hai', 'customer_asked'],
+    ['मुझे इंसान से बात करनी है', 'customer_asked'], ['manager se baat karwao', 'customer_asked'], ['மேனேஜர் கிட்ட பேசணும்', 'customer_asked'],
+    ['please call me', 'customer_asked'], ['parcel mil gaya hai', 'says_received'], ['wrong number', 'wrong_number']]) {
+    const c = begin('CUSTOMER_NOT_REACHABLE');
+    await c.say(text);
+    assert.equal(c.row().status, 'needs_human', text);
+    assert.equal(c.row().state.handoff, why, text);
+    assert.equal(c.writes().length, 0);
+  }
 });
 
 test('replies follow the language of the customer', async () => {

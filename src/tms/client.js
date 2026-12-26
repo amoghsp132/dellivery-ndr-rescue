@@ -128,6 +128,7 @@ export class TmsClient {
     return firstArray(json).find((n) => n.awb === awb) || (json.awb === awb ? json : null);
   }
 
+  /** Current truth for one parcel: status, next_attempt, payment_mode, opted_out, timeline. */
   async getShipment(awb) {
     const { json } = await this.request('GET', `/v1/shipments/${encodeURIComponent(awb)}`);
     return json.shipment || json.data || json;
