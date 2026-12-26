@@ -1,0 +1,11 @@
+# Free hosting sleeps after 15 idle minutes. Set the repository variable LIVE_URL to use this.
+name: keepalive
+on:
+  schedule: [{ cron: "*/10 * * * *" }]
+  workflow_dispatch:
+jobs:
+  ping:
+    if: ${{ vars.LIVE_URL != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS --retry 5 --retry-delay 15 --max-time 90 "${{ vars.LIVE_URL }}/healthz"

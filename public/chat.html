@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dellivery chat</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
+<body><main class="chat"><header><b>Dellivery assistant</b><span id="brand">Delivery support</span></header>
+<div class="thread" id="thread" aria-live="polite"></div>
+<form class="composer" id="form"><input id="text" autocomplete="off" maxlength="1000" placeholder="Type a message" aria-label="Message"><button class="primary">Send</button></form></main>
+<script>
+const token = location.hash.slice(1); const box = document.getElementById('thread'); let shown = ''; let busy = false;
+function draw(messages, waiting) {
+  const key = JSON.stringify([messages, waiting]); if (key === shown) return; shown = key;
+  box.replaceChildren(...messages.map((m) => { const d = document.createElement('div'); d.className = `msg ${m.sender}`; d.textContent = m.text;
+    const t = document.createElement('time'); t.textContent = (m.sender === 'human' ? 'Team member, ' : '') + new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); d.append(t); return d; }));
+  if (waiting) { const d = document.createElement('div'); d.className = 'msg typing'; d.textContent = 'typing…'; box.append(d); }
+  box.scrollTop = box.scrollHeight;
+}
+let last = [];
+async function load() {
+  if (busy) return;
+  const r = await fetch(`/api/chat/${encodeURIComponent(token)}`); const j = await r.json();
+  if (busy) return;
+  if (!r.ok) { box.innerHTML = '<p class="empty">This chat has ended or the link is wrong. <a href="./">Start a new one</a></p>'; clearInterval(timer); return; }
+  document.getElementById('brand').textContent = `About your ${j.brand} order`; last = j.messages; draw(last);
+}
+document.getElementById('form').onsubmit = async (e) => {
+  e.preventDefault(); const input = document.getElementById('text'); const text = input.value.trim(); if (!text || busy) return;
+  busy = true; input.value = ''; draw([...last, { sender: 'customer', text, at: Date.now() }], true);
+  try {
+    const r = await fetch(`/api/chat/${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error); last = j.messages; draw(last);
+  } catch (x) { input.value = text; draw([...last, { sender: 'agent', text: `Not sent: ${x.message}`, at: Date.now() }]); } finally { busy = false; input.focus(); }
+};
+const timer = setInterval(load, 3000); load();
+</script></body></html>

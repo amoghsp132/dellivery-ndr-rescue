@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NDR Rescue for Dellivery</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
+<body><main class="landing">
+<h1>Save failed deliveries on chat</h1>
+<p>When a cash-on-delivery parcel fails, the agent messages the customer in their language, fixes the problem and writes the result to the transport system.</p>
+<div class="two">
+  <form class="panel" id="start"><h2>Be the customer</h2>
+    <label>What went wrong with the delivery
+      <select name="reason_code"><option value="CUSTOMER_NOT_REACHABLE">Nobody at the door</option><option value="ADDRESS_ISSUE">Address not found</option><option value="COD_NOT_READY">Cash was not ready</option><option value="CUSTOMER_REFUSED">Parcel refused</option><option value="FUTURE_DELIVERY_REQUESTED">Asked to come later</option></select></label>
+    <label>First message in
+      <select name="language"><option value="en">English</option><option value="hinglish">Hinglish</option><option value="hi">हिन्दी</option><option value="ta">தமிழ்</option></select></label>
+    <button class="primary">Open the chat</button><p class="muted" id="err" role="alert"></p></form>
+  <section class="panel"><h2>Run the desk</h2><p class="muted">See every conversation, take over, and track how many parcels were rescued. The sign-in is in the README.</p><a class="button" href="ops">Open the console</a></section>
+</div></main>
+<script>
+document.getElementById('start').onsubmit = async (e) => {
+  e.preventDefault();
+  const button = e.target.querySelector('button'); button.disabled = true;
+  try {
+    const r = await fetch('/api/demo/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error);
+    location.href = `chat#${j.token}`;
+  } catch (x) { document.getElementById('err').textContent = x.message; button.disabled = false; }
+};
+</script></body></html>

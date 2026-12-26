@@ -1,0 +1,17 @@
+{
+  "name": "dellivery-ndr-rescue",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "EVAL_HOOKS=true node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "eval": "node --disable-warning=ExperimentalWarning eval/run.js",
+    "eval:holdout": "node --disable-warning=ExperimentalWarning eval/run-holdout.js",
+    "smoke": "node eval/smoke.js",
+    "tenant": "node eval/create-tenant.js"
+  },
+  "dependencies": { "express": "^4.21.2" }
+}

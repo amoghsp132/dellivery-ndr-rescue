@@ -1,0 +1,54 @@
+// Boots the real server with the env flags used in production and calls the test hooks over HTTP.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { startMockTms } from '../mock-tms/server.js';
+
+let mock, tenant, child;
+const base = 'http://127.0.0.1:3987';
+const post = (p, body, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+before(async () => {
+  mock = await startMockTms({ ratePerMin: 1e9, failRate: 0.1, loseRate: 0.3 });
+  tenant = mock.makeTenant('tk');
+  child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/server.js'], {
+    env: { ...process.env, PORT: '3987', DB_PATH: ':memory:', EVAL_HOOKS: 'true', TMS_BASE_URL: mock.url, TMS_API_KEY: '', OPS_PASSWORD: 'pw', LOG_LEVEL: 'silent' }, stdio: 'inherit' });
+  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${base}/healthz`)).ok) return; } catch { /* starting */ } await new Promise((r) => { setTimeout(r, 100); }); }
+  throw new Error('server did not start');
+});
+after(() => { child.kill(); mock.close(); });
+
+test('eval hooks: exact contract, and the write is finished when the reply arrives', async () => {
+  const ship = [...tenant.ships.values()].find((s) => s.ndr.reason_code === 'CUSTOMER_REFUSED');
+  const a = await (await post('/api/eval/conversations', { awb: ship.awb, tms_api_key: 'tk' })).json();
+  assert.ok(a.conversation_id); assert.ok(a.messages.every((m) => typeof m.text === 'string'));
+  const url = `/api/eval/conversations/${a.conversation_id}/messages`;
+  await post(url, { text: 'Maine order hi nahi kiya. Cancel karo' });
+  const b = await (await post(url, { text: 'Haan sahi hai' })).json();
+  assert.match(b.messages[0].text, /Ho gaya/);
+  assert.equal(tenant.writes.filter((w) => w.awb === ship.awb && w.action === 'rto').length, 1);
+});
+
+test('bad input gives clean errors', async () => {
+  assert.equal((await post('/api/eval/conversations', {})).status, 400);
+  assert.equal((await post('/api/eval/conversations', { awb: 'NOPE', tms_api_key: 'tk' })).status, 404);
+  assert.equal((await post('/api/eval/conversations', { awb: 'x', tms_api_key: 'wrong' })).status, 401);
+  assert.equal((await post('/api/eval/conversations/none/messages', { text: 'hi' })).status, 404);
+});
+
+test('ops console needs a login; the customer chat works end to end', async () => {
+  assert.equal((await fetch(`${base}/api/ops/conversations`)).status, 401);
+  assert.equal((await post('/api/ops/login', { user: 'ops', password: 'no' })).status, 401);
+  const login = await post('/api/ops/login', { user: 'ops', password: 'pw' });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const { token } = await (await post('/api/demo/start', { reason_code: 'COD_NOT_READY', language: 'hi' })).json();
+  await post(`/api/chat/${token}`, { text: 'UPI link bhej do' });
+  const chat = await (await post(`/api/chat/${token}`, { text: 'haan' })).json();
+  assert.match(chat.messages.at(-1).text, /prepaid/);
+  const get = async (p) => (await fetch(base + p, { headers: { cookie } })).json();
+  const [c] = await get('/api/ops/conversations?source=demo');
+  assert.equal(c.outcome, 'prepaid');
+  const full = await get(`/api/ops/conversations/${c.id}`);
+  assert.ok(full.events.some((e) => e.type === 'tms_prepaid_ok'));
+  assert.equal(full.chat_token, undefined);
+  assert.ok((await get('/api/ops/metrics')).rescued >= 1);
+});

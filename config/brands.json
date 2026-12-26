@@ -1,0 +1,6 @@
+{
+  "default": { "tone": "friendly", "languages": ["en", "hinglish", "hi", "ta"], "allow": { "reattempt": true, "address": true, "prepaid": true, "rto": true } },
+  "Wakefit": { "tone": "formal" },
+  "Lenskart Lite": { "tone": "formal" },
+  "Mamaearth": { "tone": "friendly" }
+}
